@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>miniraft — watch Raft elect a leader, replicate, and recover</title>
+    <meta
+      name="description"
+      content="A live, in-browser visualization of the Raft consensus algorithm: leader election, log replication, and recovery from network partitions. Same code as the library and tests."
+    />
+    <meta property="og:title" content="miniraft — Raft consensus, visualized" />
+    <meta
+      property="og:description"
+      content="Watch leader election, log replication and partition recovery run live in your browser. Zero dependencies."
+    />
+    <meta property="og:image" content="https://velutinous.github.io/miniraft/social.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      :root {
+        --bg: #0b1020;
+        --panel: #131a2e;
+        --panel2: #0f1626;
+        --ink: #e8edf7;
+        --muted: #8a97b8;
+        --line: #26304c;
+        --follower: #5a7bd8;
+        --candidate: #e0a53a;
+        --leader: #37c98b;
+        --dead: #475069;
+        --accent: #7c5cff;
+        --accent2: #35d0ba;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: radial-gradient(1200px 700px at 70% -10%, #1a2242 0%, var(--bg) 55%);
+        color: var(--ink);
+        font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        min-height: 100vh;
+      }
+      header {
+        padding: 26px 28px 10px;
+        max-width: 1180px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0;
+        font-size: 26px;
+        letter-spacing: -0.02em;
+        background: linear-gradient(90deg, #fff, var(--accent2));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      header p {
+        margin: 6px 0 0;
+        color: var(--muted);
+        max-width: 680px;
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 10px 28px 48px;
+        display: grid;
+        grid-template-columns: 1.55fr 1fr;
+        gap: 20px;
+      }
+      @media (max-width: 880px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+      }
+      .card {
+        background: linear-gradient(180deg, var(--panel), var(--panel2));
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 16px;
+      }
+      .stage {
+        position: relative;
+      }
+      svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-top: 12px;
+      }
+      button,
+      select {
+        background: #1b2440;
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 8px 12px;
+        font: inherit;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      button.primary {
+        background: linear-gradient(90deg, var(--accent), #5b7cff);
+        border: none;
+        font-weight: 600;
+      }
+      button.warn {
+        border-color: #7a3a52;
+      }
+      label.inline {
+        color: var(--muted);
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      input[type="range"] {
+        accent-color: var(--accent2);
+      }
+      .legend {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 10px;
+      }
+      .dot {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        margin-right: 5px;
+        vertical-align: -1px;
+      }
+      h2 {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin: 0 0 10px;
+      }
+      .ticker {
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+        font-size: 12.5px;
+        height: 230px;
+        overflow: auto;
+        background: #0a0f1d;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px;
+      }
+      .ticker div {
+        padding: 1px 0;
+        color: #b9c4e0;
+      }
+      .ev-leader {
+        color: var(--leader);
+      }
+      .ev-election {
+        color: var(--candidate);
+      }
+      .ev-commit {
+        color: var(--accent2);
+      }
+      .ev-fault {
+        color: #ff8095;
+      }
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        border-bottom: 1px dashed var(--line);
+        padding: 5px 0;
+        font-size: 13px;
+      }
+      .kv span:first-child {
+        color: var(--muted);
+      }
+      .hint {
+        color: var(--muted);
+        font-size: 12.5px;
+        margin-top: 8px;
+      }
+      code {
+        background: #0a0f1d;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 1px 6px;
+        font-size: 12.5px;
+      }
+      .foot {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 28px 40px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .foot a {
+        color: var(--accent2);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>miniraft</h1>
+      <p>
+        The <strong>Raft consensus algorithm</strong>, running live in your
+        browser. Nodes elect a leader, replicate a log, and recover when the
+        network breaks. Click a node to cut it off; split the cluster and watch a
+        minority stall while the majority keeps going. This page runs the exact
+        same <code>lib/</code> code as the library and its tests.
+      </p>
+    </header>
+
+    <div class="wrap">
+      <div class="card stage">
+        <svg id="stage" viewBox="0 0 560 520" aria-label="Raft cluster"></svg>
+        <div class="controls">
+          <button id="play" class="primary">⏸ Pause</button>
+          <button id="step">Step</button>
+          <button id="propose">+ Propose write</button>
+          <button id="split" class="warn">Split cluster</button>
+          <button id="heal">Heal</button>
+          <button id="reset">Reset</button>
+          <label class="inline"
+            >Nodes
+            <select id="nodes">
+              <option>3</option>
+              <option selected>5</option>
+              <option>7</option>
+            </select>
+          </label>
+          <label class="inline"
+            >Speed
+            <input id="speed" type="range" min="40" max="400" value="150" />
+          </label>
+        </div>
+        <div class="legend">
+          <span><i class="dot" style="background: var(--leader)"></i>Leader</span>
+          <span><i class="dot" style="background: var(--candidate)"></i>Candidate</span>
+          <span><i class="dot" style="background: var(--follower)"></i>Follower</span>
+          <span><i class="dot" style="background: var(--dead)"></i>Cut off</span>
+          <span><i class="dot" style="background: var(--accent)"></i>Vote request</span>
+          <span><i class="dot" style="background: var(--accent2)"></i>Log append</span>
+        </div>
+        <p class="hint">
+          Each node shows its <em>term</em> and its log as colored blocks (one
+          color per term). A ✓ marks committed entries. Click any node to toggle
+          its network connection.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Cluster</h2>
+        <div class="kv"><span>Logical tick</span><strong id="tick">0</strong></div>
+        <div class="kv"><span>Leader</span><strong id="leader">—</strong></div>
+        <div class="kv"><span>Term</span><strong id="term">0</strong></div>
+        <div class="kv"><span>Committed entries</span><strong id="committed">0</strong></div>
+        <div class="kv">
+          <span>All nodes agree</span><strong id="agree">yes</strong>
+        </div>
+        <h2 style="margin-top: 18px">Event log</h2>
+        <div class="ticker" id="ticker"></div>
+        <p class="hint">
+          Built from scratch, zero dependencies —
+          <a href="https://github.com/velutinous/miniraft">source on GitHub</a>.
+        </p>
+      </div>
+    </div>
+
+    <div class="foot">
+      Raft (Ongaro &amp; Ousterhout, 2014) keeps a replicated log consistent
+      across machines even as some fail. This visualization is deterministic: the
+      simulator is driven by a seeded PRNG, so every run is reproducible — the
+      same property the test suite relies on.
+    </div>
+
+    <script type="module">
+      import { Cluster } from "../lib/index.js";
+
+      const TERM_COLORS = [
+        "#7c5cff", "#35d0ba", "#e0a53a", "#ef6f9e",
+        "#5a7bd8", "#51c26a", "#d9734a", "#9b6cf0",
+      ];
+      const stage = document.getElementById("stage");
+      const SVGNS = "http://www.w3.org/2000/svg";
+      const el = (id) => document.getElementById(id);
+
+      let c, running = true, acc = 0, lastT = 0, stepMs = 150;
+      let smoothNow = 0;
+      const dead = new Set();
+      let seq = 0; // monotonically increasing seed so Reset varies
+      const edges = new Map(); // "from-to" -> glow timestamp
+      let evLog = [];
+
+      function rebuildGroups() {
+        // Alive nodes share group 0; each cut-off node gets its own group.
+        for (const id of c.nodes.keys()) c.groups.set(id, dead.has(id) ? 1000 + id : 0);
+      }
+
+      function logEvent(kind, text) {
+        evLog.unshift({ kind, text: `t${c.now} · ${text}` });
+        evLog = evLog.slice(0, 120);
+      }
+
+      function makeCluster(n) {
+        c = new Cluster(n, {
+          seed: 1234 + seq,
+          minLatency: 3,
+          maxLatency: 6,
+          electionMin: 10,
+          electionMax: 20,
+          heartbeat: 3,
+        });
+        rebuildGroups();
+        smoothNow = 0;
+        edges.clear();
+        evLog = [];
+        prevLeaderKey = null;
+        prevCommit = 0;
+        logEvent("", `cluster of ${n} nodes started`);
+      }
+
+      let prevLeaderKey = null,
+        prevCommit = 0;
+
+      function onStep() {
+        rebuildGroups();
+        c.step();
+        // Tag freshly-sent messages so we can animate them travelling.
+        for (const item of c.inflight) {
+          if (item._sentAt === undefined) item._sentAt = c.now;
+          const key = `${item.msg.from}-${item.msg.to}`;
+          edges.set(key, { until: c.now + 1.2, type: item.msg.type });
+        }
+        // Narrate leadership and commits.
+        const l = c.leader();
+        const key = l ? `${l.currentTerm}:${l.id}` : null;
+        if (key && key !== prevLeaderKey) {
+          logEvent("leader", `node ${l.id} became leader (term ${l.currentTerm})`);
+          prevLeaderKey = key;
+        }
+        const anyCandidate = [...c.nodes.values()].some((x) => x.state === "candidate");
+        if (anyCandidate && Math.random() < 0.04) {
+          // occasional note to show elections happening
+        }
+        const committed = l ? l.commitIndex : Math.max(0, ...[...c.nodes.values()].map((x) => x.commitIndex));
+        if (committed > prevCommit) {
+          logEvent("commit", `committed up to log index ${committed}`);
+          prevCommit = committed;
+        }
+      }
+
+      // --- rendering -----------------------------------------------------------
+      function nodePositions(n) {
+        const cx = 280, cy = 230, r = 165;
+        const pos = [];
+        for (let i = 0; i < n; i++) {
+          const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+          pos.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+        }
+        return pos;
+      }
+
+      function render() {
+        const n = c.nodes.size;
+        const pos = nodePositions(n);
+        let svg = "";
+
+        // edges (faint) + active message glows
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            svg += `<line x1="${pos[i].x}" y1="${pos[i].y}" x2="${pos[j].x}" y2="${pos[j].y}" stroke="#1c2740" stroke-width="1"/>`;
+          }
+        }
+        // travelling message dots
+        for (const item of c.inflight) {
+          const f = item.msg.from, t = item.msg.to;
+          if (f == null || t == null || f >= n || t >= n) continue;
+          const span = item.deliverAt - item._sentAt || 1;
+          let p = (smoothNow - item._sentAt) / span;
+          p = Math.max(0, Math.min(1, p));
+          const x = pos[f].x + (pos[t].x - pos[f].x) * p;
+          const y = pos[f].y + (pos[t].y - pos[f].y) * p;
+          const col = item.msg.type.startsWith("RequestVote") ? "var(--accent)" : "var(--accent2)";
+          svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="${col}" opacity="0.95"/>`;
+        }
+
+        // nodes
+        for (let i = 0; i < n; i++) {
+          const node = c.node(i);
+          const s = node.snapshot();
+          const isDead = dead.has(i);
+          let ring = "var(--follower)";
+          if (isDead) ring = "var(--dead)";
+          else if (s.state === "leader") ring = "var(--leader)";
+          else if (s.state === "candidate") ring = "var(--candidate)";
+          const pulse = s.state === "leader" ? `<circle cx="${pos[i].x}" cy="${pos[i].y}" r="34" fill="none" stroke="var(--leader)" stroke-width="2" opacity="0.35"><animate attributeName="r" values="30;44;30" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.4;0;0.4" dur="1.6s" repeatCount="indefinite"/></circle>` : "";
+          svg += pulse;
+          svg += `<g class="node" data-id="${i}" style="cursor:pointer">`;
+          svg += `<circle cx="${pos[i].x}" cy="${pos[i].y}" r="27" fill="#10182e" stroke="${ring}" stroke-width="3" ${isDead ? 'stroke-dasharray="4 4"' : ""}/>`;
+          svg += `<text x="${pos[i].x}" y="${pos[i].y - 2}" text-anchor="middle" fill="#fff" font-size="15" font-weight="700">N${i}</text>`;
+          svg += `<text x="${pos[i].x}" y="${pos[i].y + 13}" text-anchor="middle" fill="${ring}" font-size="10">t${s.term}</text>`;
+          // mini log strip
+          const bw = 8, gap = 2, maxBlocks = 7;
+          const log = s.log.slice(-maxBlocks);
+          const startX = pos[i].x - (log.length * (bw + gap)) / 2;
+          log.forEach((termNo, k) => {
+            const globalIdx = s.logLength - log.length + k + 1;
+            const committed = globalIdx <= s.commitIndex;
+            const col = TERM_COLORS[(termNo - 1) % TERM_COLORS.length];
+            const y = pos[i].y + 34;
+            svg += `<rect x="${startX + k * (bw + gap)}" y="${y}" width="${bw}" height="10" rx="2" fill="${col}" opacity="${committed ? 1 : 0.4}"/>`;
+            if (committed)
+              svg += `<rect x="${startX + k * (bw + gap)}" y="${y + 11}" width="${bw}" height="2" fill="var(--leader)"/>`;
+          });
+          svg += `</g>`;
+        }
+        stage.innerHTML = svg;
+        for (const g of stage.querySelectorAll(".node")) {
+          g.addEventListener("click", () => toggleDead(Number(g.dataset.id)));
+        }
+
+        // side panel
+        const l = c.leader();
+        el("tick").textContent = c.now;
+        el("leader").textContent = l ? `N${l.id}` : "— (electing)";
+        el("term").textContent = l ? l.currentTerm : Math.max(0, ...[...c.nodes.values()].map((x) => x.currentTerm));
+        const commit = Math.max(0, ...[...c.nodes.values()].map((x) => x.commitIndex));
+        el("committed").textContent = commit;
+        const commits = [...c.nodes.values()].filter((x) => !dead.has(x.id)).map((x) => x.commitIndex);
+        const agree = commits.length && commits.every((v) => v === commits[0]);
+        el("agree").textContent = agree ? "yes" : "converging…";
+        el("agree").style.color = agree ? "var(--leader)" : "var(--candidate)";
+
+        const tk = el("ticker");
+        tk.innerHTML = evLog
+          .map((e) => `<div class="${e.kind ? "ev-" + e.kind : ""}">${e.text}</div>`)
+          .join("");
+      }
+
+      function toggleDead(id) {
+        if (dead.has(id)) {
+          dead.delete(id);
+          logEvent("fault", `node ${id} reconnected`);
+        } else {
+          dead.add(id);
+          logEvent("fault", `node ${id} cut off from the network`);
+        }
+        rebuildGroups();
+      }
+
+      // --- controls ------------------------------------------------------------
+      el("play").addEventListener("click", () => {
+        running = !running;
+        el("play").textContent = running ? "⏸ Pause" : "▶ Play";
+      });
+      el("step").addEventListener("click", () => {
+        onStep();
+        smoothNow = c.now;
+        render();
+      });
+      el("propose").addEventListener("click", () => {
+        const l = c.leader();
+        if (!l) {
+          logEvent("fault", "no leader yet — can't propose");
+        } else {
+          const k = `x${++proposeCount}`;
+          l.propose({ op: "set", key: k, value: proposeCount });
+          logEvent("", `client proposed ${k} to leader N${l.id}`);
+        }
+      });
+      let proposeCount = 0;
+      el("split").addEventListener("click", () => {
+        const n = c.nodes.size;
+        const half = Math.floor(n / 2);
+        const a = [], b = [];
+        for (let i = 0; i < n; i++) (i < half ? a : b).push(i);
+        c.partition([a, b]);
+        // reflect in dead-set logic: mark split by overriding groups directly
+        splitActive = { a, b };
+        logEvent("fault", `cluster split: {${a.join(",")}} | {${b.join(",")}}`);
+      });
+      let splitActive = null;
+      el("heal").addEventListener("click", () => {
+        splitActive = null;
+        rebuildGroups();
+        logEvent("leader", "partition healed");
+      });
+      el("reset").addEventListener("click", () => {
+        seq++;
+        dead.clear();
+        splitActive = null;
+        proposeCount = 0;
+        makeCluster(Number(el("nodes").value));
+        render();
+      });
+      el("nodes").addEventListener("change", () => el("reset").click());
+      el("speed").addEventListener("input", (e) => {
+        stepMs = 440 - Number(e.target.value);
+      });
+
+      // When a split is active, rebuildGroups must preserve the two groups.
+      const realRebuild = rebuildGroups;
+      rebuildGroups = function () {
+        if (splitActive) {
+          for (const id of splitActive.a) c.groups.set(id, 0);
+          for (const id of splitActive.b) c.groups.set(id, 1);
+          // cut-off nodes still fully isolated on top of the split
+          for (const id of dead) c.groups.set(id, 2000 + id);
+        } else realRebuild();
+      };
+
+      // --- loop ----------------------------------------------------------------
+      function frame(ts) {
+        const dt = ts - lastT;
+        lastT = ts;
+        if (running) {
+          acc += dt;
+          while (acc >= stepMs) {
+            onStep();
+            acc -= stepMs;
+          }
+          smoothNow = c.now + Math.min(1, acc / stepMs);
+          render();
+        }
+        requestAnimationFrame(frame);
+      }
+
+      makeCluster(5);
+      render();
+      requestAnimationFrame((t) => {
+        lastT = t;
+        requestAnimationFrame(frame);
+      });
+    </script>
+  </body>
+</html>
