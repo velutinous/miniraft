@@ -18,6 +18,7 @@ Consensus is the hard part of distributed systems: getting a set of machines to 
 - **Log replication** via `AppendEntries`, with the log-matching property enforced by the consistency check and conflict truncation.
 - **Safe commit** — a leader only advances the commit index on entries **from its own term** (the paper's Figure 8 rule), which is the subtle bit most toy implementations get wrong.
 - **Terms as a logical clock** — any message from a newer term makes a node step down.
+- **PreVote (§9.6)** — before raising its term to campaign, a node first holds a *pre-election*; a node that can't win one never perturbs the cluster's term. So a partitioned server that has been timing out in isolation can't force a disruptive re-election the moment it reconnects. Try it: `node bin/raft.js prevote`.
 
 There are **no sockets and no wall-clock time**. A node is a pure state machine: `tick()` advances a logical clock, `receive(msg)` handles an RPC, and everything it wants to send goes into an outbox. That is what lets the whole cluster run deterministically — and run unchanged in a browser.
 
@@ -30,6 +31,7 @@ node --test          # the full safety-property suite
 
 node bin/raft.js simulate --nodes 5 --seed 7 --commands 8
 node bin/raft.js partition          # isolate the leader, watch a re-election
+node bin/raft.js prevote            # PreVote vs no PreVote, side by side
 node bin/raft.js simulate --drop 0.3   # a 30%-lossy network still converges
 ```
 
@@ -89,6 +91,7 @@ node.outbox;                 // messages it wants to send — you deliver them
 - **Log Matching + State Machine Safety** — no two nodes ever commit different commands at the same index.
 - **Leader completeness through failures** — a minority partition cannot commit; after healing it catches up; committed history survives rolling leader kills.
 - **Figure 8** — a leader will not commit a previous-term entry on replica count alone.
+- **PreVote** — an isolated node never inflates its term, and a node returning from a partition does not disrupt a stable leader (with a contrast test showing the term running away when PreVote is off).
 - **Determinism** — the same seed produces a byte-identical cluster snapshot.
 
 Plus targeted unit tests on the vote restriction, stale-term rejection, and conflict truncation.
