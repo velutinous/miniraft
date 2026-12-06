@@ -1,0 +1,20 @@
+{
+  "name": "miniraft",
+  "version": "1.0.0",
+  "description": "The Raft consensus algorithm, implemented from scratch with zero dependencies: leader election, log replication, and a deterministic in-memory cluster simulator with fault injection. The same pure code runs in Node, the browser demo, and the test suite.",
+  "type": "module",
+  "bin": { "miniraft": "bin/raft.js" },
+  "exports": {
+    ".": "./lib/index.js",
+    "./raft": "./lib/raft.js",
+    "./cluster": "./lib/cluster.js"
+  },
+  "files": ["lib", "bin", "LICENSE", "README.md"],
+  "scripts": { "test": "node --test" },
+  "keywords": ["raft", "consensus", "distributed-systems", "leader-election", "replicated-log", "simulation", "deterministic", "from-scratch", "zero-dependencies"],
+  "license": "MIT",
+  "author": "Luca",
+  "repository": { "type": "git", "url": "https://github.com/velutinous/miniraft.git" },
+  "homepage": "https://velutinous.github.io/miniraft/demo/",
+  "engines": { "node": ">=20" }
+}
