@@ -31,6 +31,7 @@ const HELP = `miniraft — a from-scratch Raft consensus simulator
 Commands:
   simulate    Elect a leader, replicate commands, print the final state
   partition   Isolate the leader, watch a re-election, heal, show convergence
+  prevote     Show how PreVote stops an isolated node inflating its term
 
 Options:
   --nodes N     cluster size (default 5)
@@ -38,11 +39,13 @@ Options:
   --ticks T     logical ticks to run (simulate; default 400)
   --drop P      per-message drop probability 0..1 (simulate; default 0)
   --commands K  commands to propose (simulate; default 5)
+  --no-prevote  disable PreVote (simulate; default on)
 
 Examples:
   miniraft simulate --nodes 5 --seed 7 --commands 8
   miniraft simulate --drop 0.2        # a lossy network still converges
-  miniraft partition --seed 5`;
+  miniraft partition --seed 5
+  miniraft prevote                    # the anti-disruption refinement, side by side`;
 
 // Run a cluster, calling onLeaderChange(term, id, tick) whenever leadership
 // moves. Returns nothing; mutates the cluster in place.
@@ -82,9 +85,10 @@ function simulate(args) {
   const drop = Number(args.drop ?? 0);
   const commands = Number(args.commands ?? 5);
 
-  const c = new Cluster(nodes, { seed, drop });
+  const preVote = !args["no-prevote"];
+  const c = new Cluster(nodes, { seed, drop, preVote });
   console.log(
-    `simulate: ${nodes} nodes, seed ${seed}, drop ${drop}, ${commands} commands`,
+    `simulate: ${nodes} nodes, seed ${seed}, drop ${drop}, ${commands} commands, prevote ${preVote ? "on" : "off"}`,
   );
 
   // Phase 1: elect a leader.
@@ -175,6 +179,27 @@ function partition(args) {
   );
 }
 
+function prevote(args) {
+  const nodes = Number(args.nodes ?? 5);
+  const seed = Number(args.seed ?? 4);
+  console.log(`prevote demo: isolate one node, compare its term with and without PreVote\n`);
+  for (const on of [false, true]) {
+    const c = new Cluster(nodes, { seed, preVote: on });
+    c.runUntil((cl) => cl.leader(), 500);
+    c.run(20);
+    const victim = [...c.nodes.keys()].find((id) => id !== c.leader().id);
+    const before = c.node(victim).currentTerm;
+    c.isolate(victim);
+    c.run(400);
+    const after = c.node(victim).currentTerm;
+    const tag = on ? "PreVote ON " : "PreVote OFF";
+    const verdict = on
+      ? `term stays ${after} — the lonely node never disrupts the cluster`
+      : `term ran away ${before} → ${after} — it would force a needless election on reconnect`;
+    console.log(`  ${tag}: isolated node ${victim} ${verdict}`);
+  }
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const cmd = args._[0] || "simulate";
@@ -184,6 +209,7 @@ function main() {
   }
   if (cmd === "simulate") return simulate(args);
   if (cmd === "partition") return partition(args);
+  if (cmd === "prevote") return prevote(args);
   console.error(`unknown command: ${cmd}\n`);
   console.log(HELP);
   process.exit(1);

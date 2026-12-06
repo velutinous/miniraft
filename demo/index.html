@@ -248,6 +248,7 @@
           <span><i class="dot" style="background: var(--candidate)"></i>Candidate</span>
           <span><i class="dot" style="background: var(--follower)"></i>Follower</span>
           <span><i class="dot" style="background: var(--dead)"></i>Cut off</span>
+          <span><i class="dot" style="background: var(--candidate)"></i>Pre-vote</span>
           <span><i class="dot" style="background: var(--accent)"></i>Vote request</span>
           <span><i class="dot" style="background: var(--accent2)"></i>Log append</span>
         </div>
@@ -278,9 +279,13 @@
 
     <div class="foot">
       Raft (Ongaro &amp; Ousterhout, 2014) keeps a replicated log consistent
-      across machines even as some fail. This visualization is deterministic: the
-      simulator is driven by a seeded PRNG, so every run is reproducible — the
-      same property the test suite relies on.
+      across machines even as some fail. This build also implements
+      <strong>PreVote</strong> (§9.6): a cut-off node holds a pre-election before
+      raising its term, so it never disrupts the cluster when it reconnects —
+      cut a node off and watch its amber pre-votes go nowhere while the leader
+      keeps running. The visualization is deterministic: the simulator is driven
+      by a seeded PRNG, so every run is reproducible — the same property the test
+      suite relies on.
     </div>
 
     <script type="module">
@@ -390,7 +395,11 @@
           p = Math.max(0, Math.min(1, p));
           const x = pos[f].x + (pos[t].x - pos[f].x) * p;
           const y = pos[f].y + (pos[t].y - pos[f].y) * p;
-          const col = item.msg.type.startsWith("RequestVote") ? "var(--accent)" : "var(--accent2)";
+          const col = item.msg.type.startsWith("PreVote")
+            ? "var(--candidate)"
+            : item.msg.type.startsWith("RequestVote")
+              ? "var(--accent)"
+              : "var(--accent2)";
           svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="${col}" opacity="0.95"/>`;
         }
 

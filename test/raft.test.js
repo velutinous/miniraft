@@ -4,6 +4,7 @@ import { Cluster } from "../lib/cluster.js";
 import {
   RaftNode,
   LEADER,
+  PRE_VOTE,
   REQUEST_VOTE,
   APPEND_ENTRIES,
 } from "../lib/raft.js";
@@ -322,4 +323,86 @@ test("a leader only commits an entry from its own term by majority", () => {
   n.matchIndex = { 1: 2, 2: 0 };
   n._advanceCommit();
   assert.equal(n.commitIndex, 2);
+});
+
+// --- PreVote (Raft §9.6): a partitioned node must not disrupt the cluster -----
+
+test("PreVote keeps an isolated node from inflating its term", () => {
+  const c = new Cluster(5, { seed: 4 }); // preVote on by default
+  c.runUntil((cl) => cl.leader(), 500);
+  c.run(20);
+  const victim = [...c.nodes.keys()].find((id) => id !== c.leader().id);
+  const termAtIsolation = c.node(victim).currentTerm;
+
+  c.isolate(victim);
+  c.run(400); // long enough for many would-be elections
+
+  // With PreVote it can never win a pre-election alone, so it never campaigns
+  // and its term stays put.
+  assert.equal(
+    c.node(victim).currentTerm,
+    termAtIsolation,
+    "isolated node inflated its term despite PreVote",
+  );
+  assert.notEqual(c.node(victim).state, LEADER);
+});
+
+test("without PreVote, an isolated node's term runs away (shows the problem)", () => {
+  const c = new Cluster(5, { seed: 4, preVote: false });
+  c.runUntil((cl) => cl.leader(), 500);
+  c.run(20);
+  const victim = [...c.nodes.keys()].find((id) => id !== c.leader().id);
+  const termAtIsolation = c.node(victim).currentTerm;
+
+  c.isolate(victim);
+  c.run(400);
+
+  // The plain protocol lets the lonely node campaign over and over, so its term
+  // climbs without bound — exactly what PreVote prevents.
+  assert.ok(
+    c.node(victim).currentTerm > termAtIsolation + 5,
+    `expected runaway term, got ${c.node(victim).currentTerm} vs ${termAtIsolation}`,
+  );
+});
+
+test("a reconnecting node does not disrupt a stable leader (PreVote)", () => {
+  const c = new Cluster(5, { seed: 8 });
+  c.runUntil((cl) => cl.leader(), 500);
+  c.run(20);
+  const leaderId = c.leader().id;
+  const leaderTerm = c.leader().currentTerm;
+  const victim = [...c.nodes.keys()].find((id) => id !== leaderId);
+
+  c.isolate(victim); // cut off a follower (majority remains)
+  c.run(300);
+  c.heal(); // it comes back with its term un-inflated
+  c.run(120);
+
+  // The same leader is still leading at the same term: the returning node
+  // rejoined as a follower without forcing an election.
+  assert.equal(c.leader().id, leaderId, "leadership changed on reconnect");
+  assert.equal(c.leader().currentTerm, leaderTerm, "term jumped on reconnect");
+  assertOneLeaderPerTerm(c);
+  assertNoDivergence(c);
+});
+
+test("a pre-vote is denied while a leader is being heard, granted when it's gone", () => {
+  const n = new RaftNode(0, [1, 2], { rng: () => 0.5, electionMin: 5 });
+  n.currentTerm = 3;
+  // Just heard from a leader: timer fresh -> deny, and do not change our term.
+  n.electionElapsed = 0;
+  n.receive({ type: PRE_VOTE, from: 1, term: 4, lastLogIndex: 0, lastLogTerm: 0 });
+  let reply = n.outbox.at(-1);
+  assert.equal(reply.type, "PreVoteReply");
+  assert.equal(reply.preVoteGranted, false);
+  assert.equal(n.currentTerm, 3, "a pre-vote request must not change our term");
+
+  // No leader heard for a full timeout: grant.
+  n.outbox.length = 0;
+  n.electionElapsed = 6;
+  n.receive({ type: PRE_VOTE, from: 1, term: 4, lastLogIndex: 0, lastLogTerm: 0 });
+  reply = n.outbox.at(-1);
+  assert.equal(reply.preVoteGranted, true);
+  assert.equal(n.currentTerm, 3, "granting a pre-vote must not change our term");
+  assert.equal(n.votedFor, null, "a pre-vote must not record a real vote");
 });
